@@ -1,0 +1,18 @@
+{
+  "job": "timestep",
+  "input_structure": "/path/to/POSCAR",
+  "model_type": "mace",
+  "model_variant": "medium-0b2",
+  "device": "cuda",
+  "temp_kelvin": 700,
+  "seed": 1212,
+  "equilibration_ps": 2.0,
+  "equilibration_dt_fs": 0.5,
+  "length_ps": 5.0,
+  "time_steps_fs": [
+    0.5,
+    1.0,
+    2.0
+  ],
+  "timestep_output_csv": "timestep.csv"
+}

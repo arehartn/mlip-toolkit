@@ -1,0 +1,22 @@
+{
+  "job": "health",
+  "trajectories": {
+    "AIMD": "/path/to/aimd.traj",
+    "MACE": "/path/to/mace_traj.traj"
+  },
+  "dt_fs": 1.0,
+  "log_interval": 1,
+  "temp_kelvin": 700,
+  "bond_pairs": [
+    [
+      "B",
+      "H"
+    ],
+    [
+      "B",
+      "B"
+    ]
+  ],
+  "bond_reference_structure": "/path/to/POSCAR",
+  "health_output_csv": "health.csv"
+}

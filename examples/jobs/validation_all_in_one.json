@@ -1,0 +1,41 @@
+{
+  "job": "validation",
+  "reference_traj_file": "/path/to/aimd.traj",
+  "reference_summary_csv": "/path/to/aimd.csv",
+  "trajectory_file": "/path/to/mace_traj.traj",
+  "summary_csv": "/path/to/mace_summary.csv",
+  "model_type": "mace",
+  "model_variant": "medium-0b2",
+  "device": "cuda",
+  "temp_kelvin": 700,
+  "dt_fs": 1.0,
+  "log_interval": 1,
+  "aimd_dt_fs": 1.0,
+  "aimd_log_interval": 1,
+  "validation_burn_in_frames": 2000,
+  "validation_output_csv": "validation.csv",
+  "run_element_msd": true,
+  "run_snapshot_errors": true,
+  "snapshot_stride": 200,
+  "structure_frame_stride": 20,
+  "run_health_checks": true,
+  "bond_pairs": [
+    [
+      "B",
+      "H"
+    ],
+    [
+      "B",
+      "B"
+    ]
+  ],
+  "bond_reference_structure": "/path/to/POSCAR",
+  "run_static": true,
+  "static": {
+    "input_structure": "/path/to/POSCAR",
+    "reference_structure": "/path/to/POSCAR_dft_relaxed",
+    "fmax": 0.01,
+    "run_phonon_dos": false
+  },
+  "make_plots": false
+}

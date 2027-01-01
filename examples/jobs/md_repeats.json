@@ -1,0 +1,23 @@
+{
+  "job": "md",
+  "input_structure": "/path/to/POSCAR",
+  "model_type": "mace",
+  "model_variant": "medium-0b2",
+  "device": "cuda",
+  "temp_kelvin": 700,
+  "dt_fs": 1.0,
+  "friction": 0.01,
+  "n_steps": 50000,
+  "log_interval": 2,
+  "seeds": [
+    1212,
+    1213,
+    1214,
+    1215
+  ],
+  "stationary": true,
+  "fix_com": true,
+  "summary_csv": "mace_summary.csv",
+  "atoms_csv": "mace_detailed.csv",
+  "trajectory_file": "mace_traj.traj"
+}

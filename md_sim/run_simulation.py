@@ -1,5 +1,7 @@
 import argparse
 import random
+from pathlib import Path
+
 import numpy as np
 import torch
 from md_sim.config import add_config_cli, load_config, normalize_config
@@ -32,7 +34,7 @@ def _resolve_config(config=None, config_path=None, config_overrides=None):
     return normalize_config(cfg)
 
 
-def run(config=None, config_path=None, config_overrides=None):
+def _run_one(config=None, config_path=None, config_overrides=None):
     """
     Main execution function.
 
@@ -75,6 +77,11 @@ def run(config=None, config_path=None, config_overrides=None):
         md_tools.apply_fix_com(atoms)
         print("Center-of-mass constraint (FixCom) applied.")
 
+    from md_sim.health import suggest_time_step_warning
+    warning = suggest_time_step_warning(atoms, cfg["dt_fs"])
+    if warning:
+        print(f"Warning: {warning}")
+
     dyn = md_tools.setup_dynamics(
         atoms=atoms,
         temperature_K=cfg["temp_kelvin"],
@@ -96,6 +103,29 @@ def run(config=None, config_path=None, config_overrides=None):
     # After validation, so parity plots can use the snapshot single points
     if cfg.get("make_plots", False):
         md_plotting.generate_plots(cfg)
+
+
+def _seed_outputs(cfg, seed):
+    """Give each repeat its own output files: name.csv -> name_seed1212.csv."""
+    out = {"seed": seed}
+    for key in ("summary_csv", "atoms_csv", "trajectory_file", "validation_output_csv"):
+        if cfg.get(key):
+            p = Path(cfg[key])
+            out[key] = str(p.with_name(f"{p.stem}_seed{seed}{p.suffix}"))
+    if cfg.get("output_dir"):
+        out["output_dir"] = str(Path(cfg["output_dir"]) / f"seed{seed}")
+    return out
+
+
+def run(config=None, config_path=None, config_overrides=None):
+    """Run MD once, or once per entry of ``seeds`` for independent repeats."""
+    cfg = _resolve_config(config, config_path, config_overrides)
+    seeds = cfg.get("seeds")
+    if not seeds:
+        return _run_one(config=cfg)
+    for seed in seeds:
+        print(f"\n=== Repeat with seed {seed} ===")
+        _run_one(config=cfg, config_overrides=_seed_outputs(cfg, seed))
 
 
 def main():

@@ -52,6 +52,11 @@ BOOLEAN_KEYS = frozenset({
     "run_bond_lengths",
     "run_space_group",
     "run_phonon_dos",
+    "run_static",
+    "run_health_checks",
+    "relax_endpoints",
+    "climb",
+    "run_training",
 })
 
 DEFAULT_CONFIG_NAMES = {

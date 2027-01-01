@@ -1,0 +1,15 @@
+{
+  "job": "neb",
+  "initial_structure": "/path/to/initial.vasp",
+  "final_structure": "/path/to/final.vasp",
+  "model_type": "mace",
+  "model_variant": "medium-0b2",
+  "device": "cuda",
+  "n_images": 7,
+  "fmax": 0.05,
+  "climb": true,
+  "relax_endpoints": true,
+  "endpoint_fmax": 0.02,
+  "max_steps": 1000,
+  "output_prefix": "na_hop"
+}

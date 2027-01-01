@@ -12,6 +12,8 @@ from scipy.signal.windows import hann
 from scipy.integrate import cumulative_trapezoid
 from ase.neighborlist import neighbor_list
 
+from md_sim.trajectory import unwrap
+
 # --- 1. Structural Utilities ---
 def _get_distance_distribution(frames, rmax=6.0, bins=100):
     """Compute the radial distribution function g(r).
@@ -87,15 +89,8 @@ def _get_angle_distribution(frames, rcut=3.0, bins=90):
 
 # --- 2. Dynamical Utilities ---
 def _unwrap_positions(frames):
-    """Unwrap Cartesian positions for triclinic cells (same logic as MSD)."""
-    positions = np.array([f.get_positions() for f in frames])
-    cell_matrix = frames[0].get_cell().array
-    inv_cell = np.linalg.inv(cell_matrix)
-    scaled = positions @ inv_cell.T
-    for i in range(1, len(scaled)):
-        delta_frac = scaled[i] - scaled[i - 1]
-        scaled[i] -= np.round(delta_frac)
-    return scaled @ cell_matrix.T
+    """Unwrap Cartesian positions. Works for any cell shape, including triclinic."""
+    return unwrap(np.array([f.get_positions() for f in frames]), frames[0].cell.array)
 
 
 def _com_free_positions(frames):
@@ -1338,6 +1333,48 @@ def validate_trajectories(ref_path, pred_path, temp_k, dt_fs, burn_in=0, cfg=Non
 
     return res
 
+def _health_checks(cfg, ref_traj, pred_traj, temp_k, dt_fs, burn_in):
+    """Bond stability, per-element temperature and time-step check for both trajectories."""
+    from md_sim.health import check_trajectory
+    from md_sim.trajectory import load_trajectory
+
+    print("\n--- Trajectory health ---")
+    log_int = cfg.get("log_interval", 1)
+    bond_ref = read(cfg["bond_reference_structure"]) if cfg.get("bond_reference_structure") else None
+    out = {}
+    for label, path, (dt, log) in (("Ref", ref_traj, _aimd_dt_params(cfg, dt_fs, log_int)),
+                                   ("Pred", pred_traj, (dt_fs, log_int))):
+        try:
+            res, warnings, _ = check_trajectory(
+                load_trajectory(path, dt, log, burn_in), temp_k, dt, cfg.get("bond_pairs"),
+                cfg.get("bond_tolerance_A", 0.5), cfg.get("bond_cutoff_mult", 1.2),
+                bond_reference=bond_ref, bond_min_duration_fs=cfg.get("bond_min_duration_fs", 200.0))
+        except ValueError as e:
+            print(f"Warning: health checks skipped for {label}: {e}")
+            continue
+        for w in warnings:
+            print(f"Warning ({label}): {w}")
+        if not warnings:
+            print(f"{label}: no problems found")
+        out.update({f"Health_{label}_{k}": v for k, v in res.items()})
+    return out
+
+
+def _static_checks(cfg):
+    """Static (0 K) validation from the same JSON.
+
+    Settings go in a "static" block; the model and device are taken from the validation config
+    unless the block overrides them.
+    """
+    from md_sim.static_validation import run as run_static
+
+    inherit = {k: cfg[k] for k in ("model_type", "model_variant", "head", "device", "input_structure") if k in cfg}
+    static = {**inherit, **(cfg.get("static") or {})}
+    if not static.get("input_structure"):
+        raise ValueError('run_static needs an input_structure, either in the "static" block or at the top level.')
+    return {f"Static_{k}": v for k, v in run_static(config=static).items()}
+
+
 def run(config=None, config_path=None, config_overrides=None):
     from md_sim.config import load_config, normalize_config
 
@@ -1358,7 +1395,16 @@ def run(config=None, config_path=None, config_overrides=None):
     dt = cfg.get("dt_fs", 1.0)
     burn_in = cfg.get("validation_burn_in_frames", 0)
 
-    results = validate_trajectories(ref_traj, pred_traj, temp, dt, burn_in, cfg)
+    results = {}
+    if ref_traj and pred_traj:
+        results = validate_trajectories(ref_traj, pred_traj, temp, dt, burn_in, cfg) or {}
+        if results and cfg.get("run_health_checks", False):
+            results.update(_health_checks(cfg, ref_traj, pred_traj, temp, dt, burn_in))
+    elif not cfg.get("run_static", False):
+        raise ValueError("Set reference_traj_file and trajectory_file, or turn on run_static.")
+
+    if cfg.get("run_static", False):
+        results.update(_static_checks(cfg))
 
     if results:
         df = pd.DataFrame([results])

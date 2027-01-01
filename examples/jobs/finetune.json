@@ -1,0 +1,33 @@
+{
+  "job": "finetune",
+  "name": "nbh_ft",
+  "foundation_model": "medium-0b2",
+  "device": "cuda",
+  "seed": 1212,
+  "training_data": {
+    "700K": "/path/to/700K/OUTCAR",
+    "600K": "/path/to/600K/OUTCAR"
+  },
+  "dt_fs": 2.0,
+  "burn_in_frames": 250,
+  "bond_pairs": [
+    [
+      "B",
+      "H"
+    ]
+  ],
+  "cut_before_break_ps": 0.2,
+  "split_fractions": [
+    0.7,
+    0.05,
+    0.25
+  ],
+  "split_gap_ps": 0.2,
+  "n_train": 1000,
+  "n_valid": 60,
+  "n_test": 100,
+  "epochs": 60,
+  "learning_rate": 0.0002,
+  "batch_size": 4,
+  "finetune_output_csv": "finetune_test_errors.csv"
+}

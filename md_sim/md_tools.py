@@ -1,4 +1,5 @@
 import csv
+from contextlib import contextmanager
 import numpy as np
 from ase import units
 from ase.io import read, write
@@ -27,6 +28,25 @@ def setup_atoms_and_calculator(structure_path, model_type="mace", model_variant=
     return atoms
 
 
+@contextmanager
+def _load_models_on(device):
+    """Let a MACE model that was saved on a GPU load on a CPU-only machine.
+
+    The TorchScript parts inside the file are loaded without a map_location by e3nn.
+    """
+    import torch
+
+    if device != "cpu" or torch.cuda.is_available():
+        yield
+        return
+    original = torch.jit.load
+    torch.jit.load = lambda f, map_location=None, **kw: original(f, map_location="cpu", **kw)
+    try:
+        yield
+    finally:
+        torch.jit.load = original
+
+
 def make_calculator(model_type="mace", model_variant="large", device="cpu", head=None):
     """Build the MLIP calculator without attaching it to a structure."""
     if model_type.lower() == "mace":
@@ -35,12 +55,14 @@ def make_calculator(model_type="mace", model_variant="large", device="cpu", head
         # --- THE UPGRADE: Check if using a custom fine-tuned model ---
         if str(model_variant).endswith(".model"):
             from mace.calculators import MACECalculator
-            calc = MACECalculator(
-                model_paths=str(model_variant), 
-                device=device, 
-                default_dtype='float64',
-                head=head
-            )
+            kwargs = {"head": head} if head else {}
+            with _load_models_on(device):
+                calc = MACECalculator(
+                    model_paths=str(model_variant),
+                    device=device,
+                    default_dtype='float64',
+                    **kwargs,
+                )
         else:
             # Fallback: Load the built-in MACE sizes (large, medium-0b, etc.)
             from mace.calculators import mace_mp

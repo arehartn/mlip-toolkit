@@ -47,7 +47,7 @@ Force components predicted by (a) MACE and (b) fine-tuned MACE against AIMD on h
 
 ## Features
 
-- **Three job types from one interface** — structure relaxation, MLIP molecular dynamics, and trajectory validation, all driven by JSON configuration files with no code changes required.
+- **One interface for every job** — relaxation, MLIP molecular dynamics, validation, trajectory health checks, diffusion with statistical errors, NEB barriers, and MACE fine-tuning, all driven by JSON configuration files with no code changes required.
 - **Multiple MLIP backends** — MACE (including multi-head foundation models) and CHGNet, selectable by a single config field. CHGNet is imported lazily and is not a hard dependency.
 - **Distribution-aware validation** — agreement between MLIP and AIMD trajectories is scored with Earth Mover's Distance across nine independently toggleable observables, rather than pointwise error metrics that are sensitive to trajectory phase alignment.
 - **Two independent diffusion estimators** — Einstein-relation (MSD) and Green–Kubo (VACF integral) diffusion coefficients, enabling cross-validation of transport properties that neither method establishes alone.
@@ -64,7 +64,9 @@ cd mlip-toolkit
 pip install -e .
 ```
 
-This installs `numpy`, `scipy`, `pandas`, `matplotlib`, `ase`, and `mace-torch`, along with three console entry points: `md-sim`, `md-relax`, and `md-validate`.
+This installs `numpy`, `scipy`, `pandas`, `matplotlib`, `spglib`, `ase`, and `mace-torch`, along with the `md-run` dispatcher and one command per job type (`md-sim`, `md-relax`, `md-validate`, `md-static`, `md-health`, `md-diffusion`, `md-neb`, `md-finetune`).
+
+To run the tests (about 25 s on a CPU, no model download): `pip install -e .[test]` and `pytest`.
 
 On a shared cluster, install into a dedicated conda environment rather than the base environment, as GPU-enabled PyTorch and MACE builds are large and version-sensitive:
 
@@ -87,10 +89,10 @@ Each job is defined by a single JSON file containing a top-level `"job"` field. 
 mkdir my_run && cd my_run
 cp /path/to/mlip-toolkit/examples/nbh_700K.json .
 # edit input_structure, temp_kelvin, model_variant, etc.
-python /path/to/mlip-toolkit/examples/run_all.py
+md-run          # same as: python /path/to/mlip-toolkit/examples/run_all.py
 ```
 
-`run_all.py` collects every `*.json` in the current directory, reads each file's `"job"` field, and dispatches to the corresponding routine:
+`md-run` collects every `*.json` in the current directory, reads each file's `"job"` field, and dispatches to the corresponding routine:
 
 | `"job"` value | Routine invoked | Primary outputs |
 |---|---|---|
@@ -98,6 +100,13 @@ python /path/to/mlip-toolkit/examples/run_all.py
 | `"md"` | `md_sim.run_simulation.run` | `.traj` trajectory, summary CSV, per-atom CSV |
 | `"validation"` | `md_sim.validation.run` | Scalar metrics CSV, raw distributions CSV, plots |
 | `"static"` | `md_sim.static_validation.run` | Relaxed structures, static metrics CSV, bond-by-bond CSV, phonon DOS |
+| `"health"` | `md_sim.health.run` | Broken bonds, per-element temperature, and time-step check for any trajectories |
+| `"timestep"` | `md_sim.health.run_timestep_test` | NVE energy drift at several time steps |
+| `"diffusion"` | `md_sim.diffusion.run` | Diffusion coefficients with errors, per group of independent runs |
+| `"neb"` | `md_sim.neb.run` | Climbing-image NEB path and barrier |
+| `"finetune"` | `md_sim.finetune.run` | Training data, fine-tuned MACE model, errors on held-out frames |
+
+A template for each of these is in [`examples/jobs/`](examples/jobs).
 
 Individual entry points are also available for single jobs:
 
@@ -186,7 +195,46 @@ The package ships default configs at `md_sim/configs/simulation.json` and `md_si
 | `run_element_msd`, `run_element_vacf`, `run_element_vdos` | Per-element MSD + Green–Kubo for every element (overrides `diffusion_elements`), VACF, VDOS |
 | `run_vdos_peaks`, `vdos_peak_*` | VDOS peak detection and matching (smoothing, prominence, max frequency, tolerance) |
 
-**Static validation** (`"job": "static"`)
+**Health and static checks inside a validation config**
+
+Static validation no longer needs its own file. Set `run_static` in a `"job": "validation"` config and put its settings in a `static` block. The model and device are inherited, and the results are added to the same CSV with a `Static_` prefix.
+
+```json
+{
+  "job": "validation",
+  "model_type": "mace", "model_variant": "medium-0b2", "device": "cuda",
+  "run_health_checks": true,
+  "bond_pairs": [["B", "H"], ["B", "B"]],
+  "run_static": true,
+  "static": {"input_structure": "POSCAR", "reference_structure": "POSCAR_dft_relaxed"}
+}
+```
+
+Leave out the two trajectory files to run only the static part. [`validation_all_in_one.json`](examples/jobs/validation_all_in_one.json) is a full example.
+
+| Key | Description |
+|---|---|
+| `run_health_checks` | Check both trajectories; results get a `Health_Ref_` / `Health_Pred_` prefix |
+| `bond_pairs` | Covalent bonds to watch, e.g. `[["B","H"]]`. Leave out ionic contacts such as Na–H |
+| `bond_reference_structure` | Relaxed structure that defines the bonds (same atom order); default: first frame |
+| `bond_tolerance_A`, `bond_min_duration_fs` | A bond is broken when it is off by more than 0.5 Å for most of 200 fs |
+| `run_static`, `static` | Run static validation with the settings in the `static` block (keys below) |
+
+**Repeats** — add `"seeds": [1212, 1213, 1214]` to an `"md"` config to run independent repeats, each with its own output files.
+
+**Diffusion** (`"job": "diffusion"`)
+
+| Key | Description |
+|---|---|
+| `groups` | `{label: [trajectories]}`, or `{label: {"trajectories": [...], "dt_fs": ..., "log_interval": ..., "burn_in_frames": ...}}` |
+| `diffusion_element`, `msd_fit_ps` | Mobile species and MSD fit window, e.g. `"Na"` and `[1, 5]` |
+| `hop_distance_A` | Distance between neighbouring ion sites, for the single-run error estimate |
+
+**NEB** (`"job": "neb"`): `initial_structure`, `final_structure`, `n_images`, `fmax`, `climb`, `relax_endpoints`.
+
+**Fine-tuning** (`"job": "finetune"`): `training_data` (`{name: OUTCAR or trajectory}`), `foundation_model`, `bond_pairs`, `split_fractions`, `split_gap_ps`, `n_train`, `epochs`, `learning_rate`, `extra_training_args`. Set `run_training` to `false` to build and inspect the data first. Resubmitting the same job continues from the last checkpoint.
+
+**Static validation** (`"job": "static"`, or the `static` block above)
 
 | Key | Description |
 |---|---|
@@ -269,6 +317,13 @@ Several details in the validation pipeline address failure modes that are easy t
 - **Energy offset.** DFT and MLIP absolute energies differ by a constant, so potential-energy distributions are compared after subtracting each run's mean (`EMD_Epot_fluct_*`); the offset itself is `Epot_mean_offset_eV_atom`.
 - **Stored velocity units.** ASE-written trajectories store velocities in Å per ASE time unit, while many AIMD converters write Å/fs. Both interpretations are tested against position-derived velocities and the one that matches is used.
 - **Timestep reconciliation.** `aimd_dt_fs` and `aimd_log_interval` permit comparison of trajectories logged at differing intervals without manual resampling.
+- **Bond stability.** A bond counts as broken when it is more than 0.5 Å from its equilibrium length, the criterion of Fu et al. [2]. Fu et al. stop at the first crossing. Cage B–B bonds can cross for a few tens of femtoseconds and return, so the toolkit also requires the deviation to persist for most of 200 fs and counts brief crossings separately. `bond_min_duration_fs: 0` gives the original rule.
+- **Temperature per element.** Kinetic temperatures are computed for each element, with the degrees of freedom removed by fixing the center of mass taken into account. A global thermostat can hold the overall temperature while one species is far from it [3, 4].
+- **Time step.** The highest peak of the vibrational spectrum gives the number of steps per period; fewer than 10, a common rule of thumb, is flagged. The `"timestep"` job tests energy conservation directly.
+- **Diffusion errors.** Several runs give a mean and standard error, following best-practice recommendations [5]. For a single run, the relative error is estimated from the number of effective ion hops, 3.43/√*N*<sub>eff</sub> + 0.04 (He et al. [6]). Finite-size effects are not corrected.
+- **Barriers.** NEB uses improved tangents [7], a climbing image [8], and an IDPP starting path [9]. Unconverged barriers are flagged.
+- **Fine-tuning.** Training, validation, and test frames are separate blocks in time with a gap between them, because neighbouring MD frames are nearly identical and a random split would leak test data. Training uses MACE's naive protocol, which suits a single system. MACE recommends multihead replay when the model must stay general.
+- **Unwrapping.** Positions are unwrapped in fractional coordinates for any cell shape. Versions before this one were wrong for non-orthogonal cells, which affected MSD, and velocities derived from positions.
 - **RDF normalization.** *g(r)* is normalized against ideal-gas pair counts only; additional normalization by number density is a common error that flattens the resulting distribution.
 
 ---
@@ -365,7 +420,7 @@ The 700 K AIMD is not a reliable reference for Na diffusion: its Na atoms were f
 
 ![Na temperature vs. time](docs/figures/na_temperature.png)
 
-**Figure 6.** Kinetic temperature of the Na atoms (1 ps running average). In the reference AIMD, Na averages 1137 K over the first 3 ps and 708 K after 10.2 ps. Thin lines: 1 fs MACE runs. Dashed line: 700 K set point.
+**Figure 6.** Kinetic temperature of the Na atoms (1 ps running average). In the reference AIMD, Na averages 1175 K over the first 3 ps and 732 K after 10.2 ps. Thin lines: 1 fs MACE runs. Dashed line: 700 K set point.
 
 **Table 5.** Na diffusion coefficient at 700 K from four independent 50 ps runs per model (1 fs time step; MSD fit over 1–5 ps).
 
@@ -452,6 +507,12 @@ mlip-toolkit/
 │   ├── md_plotting.py         # Thermodynamic, structural, and spectral plotting
 │   ├── validation.py          # EMD-based validation engine
 │   ├── static_validation.py   # 0 K structure / phonon validation
+│   ├── health.py              # Broken bonds, per-element temperature, time-step checks
+│   ├── diffusion.py           # Diffusion coefficients with statistical errors
+│   ├── neb.py                 # Climbing-image NEB
+│   ├── finetune.py            # Data preparation, MACE fine-tuning, held-out test
+│   ├── trajectory.py          # Shared loading, unwrapping, and bond tools
+│   ├── run_all.py             # Config dispatcher (md-run)
 │   └── configs/
 │       ├── simulation.json    # Default MD parameters
 │       ├── relaxation.json    # Default relaxation parameters
@@ -459,9 +520,11 @@ mlip-toolkit/
 ├── examples/
 │   ├── nbh_700K.json          # Worked MD configuration
 │   ├── nbh_static.json        # Worked static-validation configuration
-│   ├── run_all.py             # Config dispatcher (primary entry point)
+│   ├── jobs/                  # One template config per job type
+│   ├── run_all.py             # Wrapper around md-run
 │   └── submit_osc_job.sh      # Example Slurm batch script
 ├── docs/figures/              # README figures
+├── tests/                     # Tests against known results
 ├── Final_Poster.pdf           # Research poster
 └── setup.py
 ```
@@ -471,8 +534,6 @@ mlip-toolkit/
 ## Roadmap
 
 - Complete the 1 fs AIMD reference runs and compare Na diffusion for both models.
-- Add automatic checks for broken bonds, per-element temperature, and time steps that are too long for systems containing hydrogen.
-- Support multi-seed runs with reported means and ranges.
 - Re-run the initial survey and follow-up with the current pipeline.
 - Test finite-size effects on Na diffusion with larger cells.
 - Extend benchmarking to additional sodium-conductor compositions.
@@ -481,7 +542,16 @@ mlip-toolkit/
 
 ## Citation and references
 
-Batatia, I., Kovács, D. P., Simm, G. N. C., Ortner, C., & Csányi, G. (2022). MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields. *Advances in Neural Information Processing Systems*.
+1. Batatia, I., Kovács, D. P., Simm, G. N. C., Ortner, C., & Csányi, G. (2022). MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields. *Advances in Neural Information Processing Systems*.
+
+2. Fu, X., et al. (2023). Forces are not Enough: Benchmark and Critical Evaluation for Machine Learning Force Fields with Molecular Simulations. *Transactions on Machine Learning Research*. [arXiv:2210.07237](https://arxiv.org/abs/2210.07237)
+3. Harvey, S. C., Tan, R. K.-Z., & Cheatham, T. E. (1998). The flying ice cube: Velocity rescaling in molecular dynamics leads to violation of energy equipartition. *Journal of Computational Chemistry*, 19, 726–740.
+4. Braun, E., Moosavi, S. M., & Smit, B. (2018). Anomalous Effects of Velocity Rescaling Algorithms: The Flying Ice Cube Effect Revisited. *Journal of Chemical Theory and Computation*, 14, 5262–5272. [arXiv:1805.02295](https://arxiv.org/abs/1805.02295)
+5. Maginn, E. J., et al. (2019). Best Practices for Computing Transport Properties 1. Self-Diffusivity and Viscosity from Equilibrium Molecular Dynamics. *Living Journal of Computational Molecular Science*, 1(1), 6324. [doi:10.33011/livecoms.1.1.6324](https://doi.org/10.33011/livecoms.1.1.6324)
+6. He, X., Zhu, Y., Epstein, A., & Mo, Y. (2018). Statistical variances of diffusional properties from ab initio molecular dynamics simulations. *npj Computational Materials*, 4, 18. [doi:10.1038/s41524-018-0074-y](https://doi.org/10.1038/s41524-018-0074-y)
+7. Henkelman, G., & Jónsson, H. (2000). Improved tangent estimate in the nudged elastic band method for finding minimum energy paths and saddle points. *Journal of Chemical Physics*, 113, 9978–9985.
+8. Henkelman, G., Uberuaga, B. P., & Jónsson, H. (2000). A climbing image nudged elastic band method for finding saddle points and minimum energy paths. *Journal of Chemical Physics*, 113, 9901–9904.
+9. Smidstrup, S., et al. (2014). Improved initial guess for minimum energy path calculations. *Journal of Chemical Physics*, 140, 214106.
 
 The research poster describing this work — *Is There a Better, More Affordable Alternative to AIMD? Validating Foundational MLIPs on Solid-State Sodium Ionic Conductors* — is included at [`Final_Poster.pdf`](Final_Poster.pdf).
 
