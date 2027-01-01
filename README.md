@@ -14,6 +14,7 @@ The package was developed to benchmark MACE against AIMD on solid-state sodium i
 
 ## Contents
 
+- [Key results](#key-results)
 - [Features](#features)
 - [Installation](#installation)
 - [Quick start](#quick-start)
@@ -26,6 +27,21 @@ The package was developed to benchmark MACE against AIMD on solid-state sodium i
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
 - [Citation and references](#citation-and-references)
+
+---
+
+## Key results
+
+Fine-tuning MACE-MP `medium-0b2` on 2,000 AIMD frames of a mixed sodium *closo*-borohydride (Na₈B₄₄H₄₄):
+
+- **Forces.** RMSE on held-out 700 K frames falls from 148.2 to 16.5 meV/Å.
+- **Vibrations.** The main cage peak moves from 25.6 to 27.0 THz, compared with 27.2 THz in AIMD.
+- **Stability.** Hydrogen loss during MD was traced to a 2 fs time step. It occurred in 4 of 4 fine-tuned 50 ps runs at 2 fs and in 0 of 4 at 1 fs.
+- **Na diffusion.** Not yet resolved. The two models differ by about a factor of four, and new AIMD reference runs are in progress.
+
+![Predicted force vs. AIMD force](docs/figures/force_parity.png)
+
+Force components predicted by (a) MACE and (b) fine-tuned MACE against AIMD on held-out 700 K frames (also shown as Figure 1). Details are in [Benchmark results](#benchmark-results).
 
 ---
 
